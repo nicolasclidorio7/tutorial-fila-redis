@@ -1,0 +1,8 @@
+node_modules/
+.env
+projeto-pdfs/uploads/*
+!projeto-pdfs/uploads/.gitkeep
+projeto-pdfs/resultados/*
+!projeto-pdfs/resultados/.gitkeep
+*.log
+.DS_Store
