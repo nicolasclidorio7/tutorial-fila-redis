@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fila de PDFs com Redis</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 18px; color: #222; background: #f5f7fb; }
+    header, form, .painel { background: white; border: 1px solid #e1e5ed; border-radius: 12px; padding: 22px; margin-bottom: 18px; }
+    h1 { margin-top: 0; }
+    p { color: #596273; }
+    form { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    button { background: #2457d6; color: white; border: 0; border-radius: 7px; padding: 10px 16px; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    table { width: 100%; border-collapse: collapse; background: white; }
+    th, td { padding: 12px 9px; border-bottom: 1px solid #e9edf3; text-align: left; overflow-wrap: anywhere; }
+    .status { font-weight: bold; }
+    .na_fila { color: #9a6700; } .processando { color: #0969a5; }
+    .concluido { color: #16803c; } .erro { color: #c62828; }
+    a { color: #2457d6; }
+    #mensagem { min-height: 24px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Extração de texto de PDFs</h1>
+    <p>Envie PDFs para uma fila Redis. Os workers processam os arquivos em segundo plano.</p>
+    <p>Limite: 10 arquivos por envio, até 20 MB cada. PDFs escaneados podem precisar de OCR.</p>
+  </header>
+  <form id="formulario">
+    <input type="file" name="arquivos" accept="application/pdf" multiple required>
+    <button id="enviar" type="submit">Enviar para a fila</button>
+  </form>
+  <p id="mensagem" role="status"></p>
+  <section class="painel">
+    <h2>Arquivos enviados nesta sessão</h2>
+    <table>
+      <thead><tr><th>Arquivo</th><th>Status</th><th>Páginas</th><th>Resultado</th></tr></thead>
+      <tbody id="jobs"></tbody>
+    </table>
+  </section>
+<script>
+  const formulario = document.querySelector('#formulario');
+  const mensagem = document.querySelector('#mensagem');
+  const corpo = document.querySelector('#jobs');
+  const botao = document.querySelector('#enviar');
+  const meusJobs = [];
+  const rotulos = { na_fila: 'Na fila', processando: 'Processando', concluido: 'Concluído', erro: 'Erro' };
+
+  formulario.addEventListener('submit', async (evento) => {
+    evento.preventDefault();
+    botao.disabled = true;
+    mensagem.textContent = 'Enviando arquivos...';
+    try {
+      const resposta = await fetch('/pdfs', { method: 'POST', body: new FormData(formulario) });
+      const dados = await resposta.json();
+      if (!resposta.ok) throw new Error(dados.erro || 'Erro no envio.');
+      meusJobs.push(...dados.map(job => job.id));
+      mensagem.textContent = `${dados.length} arquivo(s) enviado(s) para a fila.`;
+      formulario.reset();
+      atualizar();
+    } catch (erro) {
+      mensagem.textContent = erro.message;
+    } finally {
+      botao.disabled = false;
+    }
+  });
+
+  async function atualizar() {
+    const jobs = await Promise.all(meusJobs.map(async id => {
+      const resposta = await fetch(`/pdfs/${id}`);
+      return resposta.ok ? resposta.json() : null;
+    }));
+    corpo.replaceChildren();
+    for (const job of jobs.filter(Boolean)) {
+      const linha = document.createElement('tr');
+      const valores = [job.nome, rotulos[job.status] || job.status, `${job.pagina || 0}/${job.paginas || '?'}`];
+      for (const valor of valores) {
+        const celula = document.createElement('td');
+        celula.textContent = valor;
+        linha.append(celula);
+      }
+      linha.children[1].className = `status ${job.status}`;
+      const resultado = document.createElement('td');
+      if (job.status === 'concluido') {
+        const link = document.createElement('a');
+        link.href = `/pdfs/${job.id}/texto`;
+        link.textContent = 'Abrir texto';
+        link.target = '_blank';
+        resultado.append(link);
+      } else if (job.status === 'erro') {
+        resultado.textContent = job.ultimoErro || 'Falha no processamento';
+      } else {
+        resultado.textContent = 'Aguardando...';
+      }
+      linha.append(resultado);
+      corpo.append(linha);
+    }
+  }
+  setInterval(atualizar, 2000);
+</script>
+</body>
+</html>
